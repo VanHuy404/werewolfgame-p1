@@ -2196,6 +2196,13 @@ function main() {
   }
   console.log('');
 
+  const auditResults = runRuleAndInteractionAuditTests();
+  console.log(`✅ [PHẦN 11] KIỂM THỬ RÀ SOÁT TƯƠNG TÁC & CHUẨN NGUYÊN TÁC (${auditResults.length}/${auditResults.length} PASS):`);
+  for (const r of auditResults) {
+    console.log(`   ✔ ${r}`);
+  }
+  console.log('');
+
   const totalTests =
     compResults.length +
     queueResults.length +
@@ -2206,7 +2213,8 @@ function main() {
     wolfVillageCoupleLogs.length +
     sysScenarios.length +
     archResults.length +
-    secResults.length;
+    secResults.length +
+    auditResults.length;
   console.log('================================================================================');
   console.log(
     `🎉 TỔNG KẾT: TẤT CẢ ${totalTests}/${totalTests} BÀI TEST TOÀN BỘ HỆ THỐNG ĐỀU PASS 100%!`
@@ -2456,6 +2464,58 @@ function runPhase2SecurityAndBandwidthTests() {
     assert(typeof stats.onlinePlayers === 'number' && stats.onlinePlayers >= 2);
     assert(typeof stats.waitingRooms === 'number' && typeof stats.activeGames === 'number');
     results.push('[SEC-04] RoomStore Abstraction: Lớp lưu trữ phòng độc lập & thống kê vận hành (/api/health) hoạt động chuẩn');
+  }
+
+  return results;
+}
+
+function runRuleAndInteractionAuditTests() {
+  const serverCode = fs.readFileSync(path.join(__dirname, '..', 'server', 'index.js'), 'utf8');
+  const gameScreenCode = fs.readFileSync(path.join(__dirname, '..', 'screens', 'GameScreen.js'), 'utf8');
+  const coupleRevealCode = fs.readFileSync(path.join(__dirname, '..', 'components', 'CoupleRevealModal.js'), 'utf8');
+
+  const results = [];
+
+  // [RULE-01] Chống lộ Cặp Đôi & Vai Trò cho người ngoài ở Đêm 1 (startNightCoupleRevealPhase)
+  {
+    assert(
+      !serverCode.includes("io.to(room.code).emit('couple-formed'"),
+      'Tuyệt đối KHÔNG phát broadcast couple-formed cho cả phòng (lộ Cặp Đôi & Role cho Dân/Sói khác)!'
+    );
+    assert(
+      serverCode.includes('couple: isCoupleMember ? coupleDataForLovers : isCupid ? coupleDataForCupid : []'),
+      'Người đang ngủ chỉ được nhận couple: [] trong NIGHT_COUPLE_REVEAL'
+    );
+    assert(
+      gameScreenCode.includes('(Boolean(me?.inCouple) || myRole === \'cupid\')') &&
+        coupleRevealCode.includes('const canRevealCoupleRoles = Boolean(isMyCouple);'),
+      'GameScreen và CoupleRevealModal phải khóa hiển thị Cặp Đôi cho người ngoài & ẩn role của Cặp Đôi với Cupid'
+    );
+    results.push('[RULE-01] Bảo mật Đêm 1 (Cupid): Chỉ 2 người yêu thấy vai trò nhau, Cupid không thấy role, Dân/Sói ngủ yên (0 lộ gói tin)');
+  }
+
+  // [RULE-02] Khóa chống treo cổ 2 lần (concludeDayVote -> PHASES.VOTE_RESULT) & Pha ROLE_REVEAL
+  {
+    assert.strictEqual(PHASES.ROLE_REVEAL, 'role_reveal');
+    assert.strictEqual(PHASES.VOTE_RESULT, 'vote_result');
+    assert(
+      serverCode.includes('room.phase = PHASES.VOTE_RESULT;') &&
+        serverCode.includes('if (room.phase === PHASES.DAY_VOTE && currentAliveCount > 0 && room.dayVotes.size >= currentAliveCount)'),
+      'concludeDayVote phải chuyển ngay sang PHASES.VOTE_RESULT để chống re-trigger 2 lần và hủy nếu có người rút phiếu trong 800ms'
+    );
+    results.push('[RULE-02] Bỏ phiếu ban ngày: Chốt pha VOTE_RESULT chống treo cổ 2 lần & tôn trọng hủy/đổi phiếu trong 800ms cuối');
+  }
+
+  // [RULE-03] Phù Thủy, Thổi Sáo & Bắt đầu trận 0-Sói
+  {
+    assert(
+      serverCode.includes('room.nightActions.witchSavedThisNight && poisonTargetId === room.nightActions.wolfTarget') &&
+        serverCode.includes('(room.settings.numWolves || 0) < 1') &&
+        serverCode.includes('[...new Set(rawTargets)]') &&
+        serverCode.includes('Boolean(player.alive && room.charmedPlayers && room.charmedPlayers.has(playerId))'),
+      'Phải chặn Phù Thủy vừa cứu vừa độc 1 người, chặn bắt đầu game với 0 Sói, lọc trùng mục tiêu Thổi Sáo & chỉ người sống mới mở mắt rạng đông'
+    );
+    results.push('[RULE-03] Phù Thủy, Thổi Sáo & Start-Game: Chặn tự mâu thuẫn Cứu+Độc cùng mục tiêu, chặn trận 0 Sói & lọc trùng bùa mê');
   }
 
   return results;

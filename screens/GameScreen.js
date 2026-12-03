@@ -984,9 +984,11 @@ export default function GameScreen({
     };
 
     const handleCoupleFormed = (data) => {
-      if (data?.couple) setCoupleDataState(data.couple);
-      if (data?.cupid) setCupidDataState(data.cupid);
-      setCoupleRevealVisible(true);
+      if (data?.couple && data.couple.length === 2) {
+        setCoupleDataState(data.couple);
+        if (data?.cupid) setCupidDataState(data.cupid);
+        setCoupleRevealVisible(true);
+      }
     };
 
     const handleCupidChosenSuccess = () => {
@@ -2531,7 +2533,7 @@ export default function GameScreen({
 
           {/* ================= MODAL HIỆU ỨNG CẶP ĐÔI HÉ LỘ TÌNH YÊU ================= */}
           <CoupleRevealModal
-            visible={coupleRevealVisible || phase === PHASES.NIGHT_COUPLE_REVEAL}
+            visible={(coupleRevealVisible || phase === PHASES.NIGHT_COUPLE_REVEAL) && (Boolean(me?.inCouple) || myRole === 'cupid')}
             couple={coupleDataState && coupleDataState.length === 2 ? coupleDataState : couple}
             cupid={cupidDataState}
             isMyCouple={Boolean(me?.inCouple)}

@@ -53,6 +53,7 @@ const ROLE_COLORS = {
 /** Các pha trong trò chơi */
 const PHASES = {
   WAITING: 'waiting',                  // Chờ trong phòng
+  ROLE_REVEAL: 'role_reveal',          // Chia bài & lật mở vai trò đầu trận
   NIGHT_CUPID: 'night_cupid',          // Ban đêm - Thần tình yêu Cupid ghép đôi (25s, chỉ đêm 1)
   NIGHT_COUPLE_REVEAL: 'night_couple_reveal', // 6s Cặp đôi mở mắt nhận nhau
   NIGHT_BODYGUARD: 'night_bodyguard',  // Ban đêm - Bảo Vệ thức dậy (30s)
@@ -66,6 +67,7 @@ const PHASES = {
   HUNTER_SHOT: 'hunter_shot',          // 🏹 Thợ Săn nổ súng trăn trối (12s)
   DAY_DISCUSSION: 'day_discussion',    // Thảo luận ban ngày
   DAY_VOTE: 'day_vote',               // Bỏ phiếu
+  VOTE_RESULT: 'vote_result',          // Đang công bố kết quả treo cổ (khóa vote trùng)
   GAME_OVER: 'game_over',             // Kết thúc
 };
 

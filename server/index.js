@@ -234,10 +234,13 @@ function startNightCoupleRevealPhase(room) {
   const p2 = room.players.get(id2);
   const cupid = [...room.players.values()].find((p) => p.role === ROLES.CUPID);
 
-  const coupleData = [
+  const coupleDataForLovers = [
     p1 ? { id: p1.id, name: p1.name, avatar: p1.avatar, avatarColor: p1.avatarColor, role: p1.role } : null,
     p2 ? { id: p2.id, name: p2.name, avatar: p2.avatar, avatarColor: p2.avatarColor, role: p2.role } : null,
   ].filter(Boolean);
+
+  // Cupid chỉ biết mình đã ghép ai với ai, KHÔNG được biết vai trò bí mật của cặp đôi
+  const coupleDataForCupid = coupleDataForLovers.map(({ role, ...rest }) => ({ ...rest, role: null }));
 
   const cupidData = cupid ? { id: cupid.id, name: cupid.name, avatar: cupid.avatar, avatarColor: cupid.avatarColor } : null;
 
@@ -251,12 +254,8 @@ function startNightCoupleRevealPhase(room) {
     });
   }
 
-  // Gửi sự kiện cho toàn bộ người chơi kèm dữ liệu coupleData
-  io.to(room.code).emit('couple-formed', {
-    couple: coupleData,
-    cupid: cupidData,
-  });
-
+  // CHỈ gửi 'couple-formed' và dữ liệu cặp đôi cho đúng 2 người trong Cặp Đôi (kèm role) & Cupid (ẩn role).
+  // Tuyệt đối KHÔNG phát broadcast toàn phòng để tránh lộ Cặp Đôi / vai trò cho Dân & Sói khác!
   room.players.forEach((player, playerId) => {
     const isCoupleMember = room.couple.includes(playerId);
     const isCupid = player.role === ROLES.CUPID;
@@ -274,6 +273,15 @@ function startNightCoupleRevealPhase(room) {
           isSystem: true,
         });
       }
+      io.to(playerId).emit('couple-formed', {
+        couple: coupleDataForLovers,
+        cupid: cupidData,
+      });
+    } else if (isCupid) {
+      io.to(playerId).emit('couple-formed', {
+        couple: coupleDataForCupid,
+        cupid: cupidData,
+      });
     }
 
     io.to(playerId).emit('phase-change', {
@@ -283,7 +291,7 @@ function startNightCoupleRevealPhase(room) {
       role: player.role,
       alive: player.alive,
       players: getPlayersData(room, playerId),
-      couple: coupleData,
+      couple: isCoupleMember ? coupleDataForLovers : isCupid ? coupleDataForCupid : [],
     });
   });
 
@@ -352,9 +360,9 @@ function startNightWolfPhase(room) {
 
   // Gửi thông tin riêng cho từng người chơi
   room.players.forEach((player, playerId) => {
-    const teammates = player.role === ROLES.WOLF
+    const teammates = isWolfTeam(player.role)
       ? [...room.players.values()]
-          .filter((p) => p.role === ROLES.WOLF && p.id !== playerId && p.alive)
+          .filter((p) => isWolfTeam(p.role) && p.id !== playerId && p.alive)
           .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar }))
       : [];
 
@@ -368,7 +376,7 @@ function startNightWolfPhase(room) {
       teammates,
     });
 
-    if (player.role === ROLES.WOLF) {
+    if (isWolfTeam(player.role)) {
       io.to(playerId).emit('wolf-vote-update', { wolfVotes: {}, wolfConfirmed: [] });
     }
   });
@@ -630,8 +638,8 @@ function startNightCharmedRevealPhase(room) {
   room.phase = PHASES.NIGHT_CHARMED_REVEAL;
 
   room.players.forEach((player, playerId) => {
-    const isPiedPiper = player.role === ROLES.PIED_PIPER;
-    const isCharmed = Boolean(room.charmedPlayers && room.charmedPlayers.has(playerId));
+    const isPiedPiper = player.role === ROLES.PIED_PIPER && player.alive;
+    const isCharmed = Boolean(player.alive && room.charmedPlayers && room.charmedPlayers.has(playerId));
 
     // Người bị thôi miên & Người Thổi Sáo mở mắt nhìn nhau; người chưa bị thôi miên vẫn ngủ yên trong đêm
     io.to(playerId).emit('phase-change', {
@@ -1016,10 +1024,9 @@ function startDayVote(room) {
 function concludeDayVote(room) {
   if (room.phase !== PHASES.DAY_VOTE) return;
 
-  if (room.timer) {
-    clearInterval(room.timer);
-    room.timer = null;
-  }
+  // Khóa pha ngay lập tức để chống re-trigger 2 lần khi host skip hoặc timer 800ms bắn chồng chéo
+  room.phase = PHASES.VOTE_RESULT;
+  clearPhaseTimer(room);
 
   // Xử lý kết quả vote
   const { eliminatedId, voteDetails } = processDayVote(room);
@@ -1386,7 +1393,7 @@ function processHunterShot(room, hunterPlayer, targetPlayer, passed, cause) {
       avatar: targetPlayer.avatar,
       avatarColor: targetPlayer.avatarColor,
       role: targetPlayer.role,
-      isWolf: targetPlayer.role === ROLES.WOLF,
+      isWolf: isWolfTeam(targetPlayer.role),
     },
     heartbrokenPlayer: hunterHeartbrokenPlayer
       ? {
@@ -1767,6 +1774,11 @@ io.on('connection', (socket) => {
       return;
     }
 
+    if ((room.settings.numWolves || 0) < 1) {
+      socket.emit('error-msg', { message: 'Phải có ít nhất 1 Ma Sói trong Cài đặt phòng để bắt đầu!' });
+      return;
+    }
+
     room.phase = PHASES.ROLE_REVEAL;
 
     // Tự động cân bằng số Sói cho phù hợp với số người chơi thực tế
@@ -1899,10 +1911,10 @@ io.on('connection', (socket) => {
     if (!room || (room.phase !== PHASES.NIGHT_WOLF && room.phase !== PHASES.NIGHT)) return;
 
     const player = room.players.get(socket.id);
-    if (!player || player.role !== ROLES.WOLF || !player.alive) return;
+    if (!player || !isWolfTeam(player.role) || !player.alive) return;
 
     const aliveWolves = [...room.players.values()].filter(
-      (p) => p.role === ROLES.WOLF && p.alive
+      (p) => isWolfTeam(p.role) && p.alive
     );
 
     // Nếu Sói bấm lại vào mục tiêu đang chọn để hủy chọn (targetId === null)
@@ -1919,7 +1931,7 @@ io.on('connection', (socket) => {
     }
 
     const target = room.players.get(targetId);
-    if (!target || !target.alive || target.role === ROLES.WOLF) return;
+    if (!target || !target.alive || isWolfTeam(target.role)) return;
 
     // Toggle hoặc đổi phiếu
     if (room.nightActions.wolfVotes.get(socket.id) === targetId) {
@@ -2019,8 +2031,12 @@ io.on('connection', (socket) => {
       console.log(`🧪 Phù Thủy đã dùng bình Cứu trong đêm.`);
     }
 
-    // Xử lý Độc (Phù Thủy KHÔNG THỂ bỏ độc chính mình, hỗ trợ chọn/đổi mục tiêu hoặc bỏ qua):
+    // Xử lý Độc (Phù Thủy KHÔNG THỂ bỏ độc chính mình, và không tự mâu thuẫn ném độc người mình vừa dùng Bình Cứu đêm nay)
     if (poisonTargetId && poisonTargetId !== socket.id && canUsePoisonTonight) {
+      if (room.nightActions.witchSavedThisNight && poisonTargetId === room.nightActions.wolfTarget) {
+        socket.emit('error-msg', { message: '🧪 Bạn đã dùng Bình Cứu cho người này rồi! Hãy bỏ cứu nếu muốn dùng Bình Độc.' });
+        return;
+      }
       const target = room.players.get(poisonTargetId);
       if (target && target.alive) {
         room.nightActions.witchPoisonTarget = poisonTargetId;
@@ -2159,10 +2175,13 @@ io.on('connection', (socket) => {
       totalAlive: aliveCount,
     });
 
-    // Nếu tất cả người chơi còn sống đều đã vote xong -> chuyển tiếp nhanh
+    // Nếu tất cả người chơi còn sống đều đã vote xong -> chuyển tiếp nhanh (kiểm tra lại đủ phiếu sau 800ms đề phòng có người vừa rút phiếu)
     if (room.dayVotes.size >= aliveCount && aliveCount > 0) {
       scheduleRoomTimeout(room, () => {
-        concludeDayVote(room);
+        const currentAliveCount = getAlivePlayers(room).length;
+        if (room.phase === PHASES.DAY_VOTE && currentAliveCount > 0 && room.dayVotes.size >= currentAliveCount) {
+          concludeDayVote(room);
+        }
       }, 800, 'all-voted-conclude');
     }
   });
@@ -2198,7 +2217,8 @@ io.on('connection', (socket) => {
       if (!Array.isArray(rawTargets) || rawTargets.length === 0) return;
 
       const maxTargets = room.settings.piedPiperCharmCount || 2;
-      const validTargets = rawTargets.filter((tId) => {
+      const uniqueTargets = [...new Set(rawTargets)];
+      const validTargets = uniqueTargets.filter((tId) => {
         const target = room.players.get(tId);
         return target && target.alive && target.id !== socket.id && (!room.charmedPlayers || !room.charmedPlayers.has(tId));
       }).slice(0, maxTargets);
@@ -2380,8 +2400,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // Ban đêm: dân làng đang ngủ, không được chat công khai
-    const isNightTime = room.phase === PHASES.NIGHT_CUPID || room.phase === PHASES.NIGHT_COUPLE_REVEAL || room.phase === PHASES.NIGHT_BODYGUARD || room.phase === PHASES.NIGHT_WOLF || room.phase === PHASES.NIGHT_WITCH || room.phase === PHASES.NIGHT_SEER || room.phase === PHASES.NIGHT_PIED_PIPER || room.phase === PHASES.NIGHT_CHARMED_REVEAL || room.phase === PHASES.NIGHT;
+    // Ban đêm hoặc đang chia bài: dân làng đang ngủ, không được chat công khai
+    const isNightTime = room.phase === PHASES.ROLE_REVEAL || room.phase === PHASES.NIGHT_CUPID || room.phase === PHASES.NIGHT_COUPLE_REVEAL || room.phase === PHASES.NIGHT_BODYGUARD || room.phase === PHASES.NIGHT_WOLF || room.phase === PHASES.NIGHT_WITCH || room.phase === PHASES.NIGHT_SEER || room.phase === PHASES.NIGHT_PIED_PIPER || room.phase === PHASES.NIGHT_CHARMED_REVEAL || room.phase === PHASES.NIGHT;
     if (isNightTime) {
       return;
     }
@@ -2676,11 +2696,13 @@ io.on('connection', (socket) => {
         // Nếu người reconnect chính là Người Thổi Sáo -> khôi phục charmedHistory cho họ
         const piperHistory = existingPlayer.role === ROLES.PIED_PIPER ? (room.charmedHistory || {}) : {};
 
-        // Khôi phục dữ liệu Cặp Đôi (cho thành viên Cặp Đôi, Cupid hoặc khi kết thúc trận)
+        // Khôi phục dữ liệu Cặp Đôi (chỉ người trong Cặp Đôi hoặc khi GAME_OVER mới được thấy role; Cupid chỉ thấy tên cặp đôi)
+        const isReconnectingLover = Array.isArray(room.couple) && room.couple.includes(socket.id);
         const canSeeCouple =
-          (Array.isArray(room.couple) && room.couple.includes(socket.id)) ||
+          isReconnectingLover ||
           existingPlayer.role === ROLES.CUPID ||
           room.phase === PHASES.GAME_OVER;
+        const canSeeCoupleRoles = isReconnectingLover || room.phase === PHASES.GAME_OVER;
         const coupleData = (canSeeCouple && Array.isArray(room.couple))
           ? room.couple
               .map((id) => room.players.get(id))
@@ -2690,12 +2712,12 @@ io.on('connection', (socket) => {
                 name: p.name,
                 avatar: p.avatar,
                 avatarColor: p.avatarColor,
-                role: p.role,
+                role: canSeeCoupleRoles ? p.role : null,
               }))
           : [];
 
-        // Nếu người reconnect thuộc Cặp Đôi, đồng bộ lại couple-formed cho đối phương để cập nhật socket.id mới
-        if (Array.isArray(room.couple) && room.couple.includes(socket.id)) {
+        // Nếu đang ở đúng pha mở mắt nhận nhau và người reconnect thuộc Cặp Đôi, đồng bộ lại couple-formed
+        if (room.phase === PHASES.NIGHT_COUPLE_REVEAL && isReconnectingLover) {
           room.couple.forEach((loverId) => {
             io.to(loverId).emit('couple-formed', { couple: coupleData });
           });

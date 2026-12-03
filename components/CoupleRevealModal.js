@@ -134,10 +134,12 @@ export default function CoupleRevealModal({
   const player1 = couple && couple[0] ? couple[0] : { name: 'Người yêu 1', avatar: '🐱', avatarColor: '#F472B6' };
   const player2 = couple && couple[1] ? couple[1] : { name: 'Người yêu 2', avatar: '🐰', avatarColor: '#FB7185' };
 
-  const isP1Wolf = Boolean(player1?.role === 'wolf');
-  const isP2Wolf = Boolean(player2?.role === 'wolf');
-  const isP1PiedPiper = Boolean(player1?.role === 'pied_piper');
-  const isP2PiedPiper = Boolean(player2?.role === 'pied_piper');
+  // Chỉ 2 người trong Cặp Đôi (hoặc chế độ demo) mới được nhìn thấy vai trò thật & hiệu ứng biến hình
+  const canRevealCoupleRoles = Boolean(isMyCouple);
+  const isP1Wolf = canRevealCoupleRoles && Boolean(player1?.role === 'wolf');
+  const isP2Wolf = canRevealCoupleRoles && Boolean(player2?.role === 'wolf');
+  const isP1PiedPiper = canRevealCoupleRoles && Boolean(player1?.role === 'pied_piper');
+  const isP2PiedPiper = canRevealCoupleRoles && Boolean(player2?.role === 'pied_piper');
 
   const hasWolfInCouple = isP1Wolf || isP2Wolf;
   const hasPiedPiperInCouple = isP1PiedPiper || isP2PiedPiper;
@@ -342,7 +344,9 @@ export default function CoupleRevealModal({
     : 'Thần Tình Yêu đã se duyên cho hai linh hồn trong đêm định mệnh!';
 
   let vowTitle = '💍 LỜI THỀ UYÊN ƯƠNG & TƯƠNG TRỢ';
-  let vowCaption = '• Hai bạn nhìn thấy rõ Vai Trò của nhau! Nếu 1 trong 2 người chết, người kia sẽ tự vẫn chết theo vì thất tình.';
+  let vowCaption = canRevealCoupleRoles
+    ? '• Hai bạn nhìn thấy rõ Vai Trò của nhau! Nếu 1 trong 2 người chết, người kia sẽ tự vẫn chết theo vì thất tình.'
+    : '• Bạn đã se duyên thành công cho hai người chơi này! Thân phận bí mật của họ vẫn được giữ kín.';
 
   if (isTransformed && hasWolfInCouple && hasPiedPiperInCouple) {
     headerEmoji = '🐺 💘 🎶';
@@ -457,7 +461,7 @@ export default function CoupleRevealModal({
               <Text style={styles.loverName} numberOfLines={1}>
                 {player1.name}
               </Text>
-              {player1.role && (
+              {canRevealCoupleRoles && player1.role && (
                 <Animated.View
                   style={[
                     styles.roleBadgePill,
@@ -527,7 +531,7 @@ export default function CoupleRevealModal({
               <Text style={styles.loverName} numberOfLines={1}>
                 {player2.name}
               </Text>
-              {player2.role && (
+              {canRevealCoupleRoles && player2.role && (
                 <Animated.View
                   style={[
                     styles.roleBadgePill,

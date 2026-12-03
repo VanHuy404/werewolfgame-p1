@@ -194,6 +194,82 @@ async function runE2E() {
     });
     passed.push('[E2E-06] Bắt đầu ván đấu thật 4 client: Phân vai chuẩn xác (1 Sói, 1 Tiên Tri, 2 Dân) & bảo mật 100% vai trò');
 
+    // [E2E-07] Kiểm tra phòng có Cupid: Đêm 1 ghép đôi KHÔNG BAO GIỜ rò rỉ couple-formed sang Sói/Dân đang ngủ!
+    const roomCupidHost = await connectClient(baseUrl);
+    const roomCupidP2 = await connectClient(baseUrl);
+    const roomCupidP3 = await connectClient(baseUrl);
+    const roomCupidP4 = await connectClient(baseUrl);
+    clients.push(roomCupidHost, roomCupidP2, roomCupidP3, roomCupidP4);
+
+    const cCreatedP = waitForEvent(roomCupidHost, 'room-created');
+    roomCupidHost.emit('create-room', {
+      playerName: 'CupidHost',
+      customAvatar: '💘',
+      settings: { numWolves: 1, numCupids: 1, numSeers: 0, numBodyguards: 0, numWitches: 0, numHunters: 0, numPiedPipers: 0 },
+    });
+    const cCreated = await cCreatedP;
+    for (const [sock, name] of [[roomCupidP2, 'LoverWolf'], [roomCupidP3, 'LoverVillager'], [roomCupidP4, 'Outsider']]) {
+      const jp = waitForEvent(sock, 'room-joined');
+      sock.emit('join-room', { roomCode: cCreated.roomCode, playerName: name, customAvatar: '🐺' });
+      await jp;
+    }
+
+    const cupidGroup = [roomCupidHost, roomCupidP2, roomCupidP3, roomCupidP4];
+    const coupleLeakWatcher = { leakedToOutsider: false };
+    const cupidStartPromises = cupidGroup.map((s) => waitForEvent(s, 'game-started'));
+    roomCupidHost.emit('start-game');
+    const cupidStarted = await Promise.all(cupidStartPromises);
+
+    const cupidIdx = cupidStarted.findIndex((p) => p.role === 'cupid');
+    const cupidSock = cupidGroup[cupidIdx];
+    const nonCupidSocks = cupidGroup.filter((_, i) => i !== cupidIdx);
+    const couplePairSocks = nonCupidSocks.slice(0, 2);
+    const sleepingOutsiderSock = nonCupidSocks[2];
+
+    sleepingOutsiderSock.on('couple-formed', () => {
+      coupleLeakWatcher.leakedToOutsider = true;
+    });
+    const outsiderRevealPhasePromise = new Promise((resolve, reject) => {
+      const handler = (data) => {
+        if (data.phase === 'night_couple_reveal') {
+          sleepingOutsiderSock.off('phase-change', handler);
+          resolve(data);
+        }
+      };
+      sleepingOutsiderSock.on('phase-change', handler);
+      setTimeout(() => reject(new Error('Timeout chờ night_couple_reveal')), 8000);
+    });
+    const cupidFormedPromise = waitForEvent(cupidSock, 'couple-formed', 8000);
+    const lover1FormedPromise = waitForEvent(couplePairSocks[0], 'couple-formed', 8000);
+
+    // Chờ vào pha night_cupid (sau 4s ROLE_REVEAL)
+    await new Promise((resolve, reject) => {
+      const handler = (data) => {
+        if (data.phase === 'night_cupid') {
+          cupidSock.off('phase-change', handler);
+          resolve(data);
+        }
+      };
+      cupidSock.on('phase-change', handler);
+      setTimeout(() => reject(new Error('Timeout chờ night_cupid')), 7000);
+    });
+
+    cupidSock.emit('cupid-choose-couple', {
+      targets: [couplePairSocks[0].id, couplePairSocks[1].id],
+    });
+
+    const [cupidFormed, lover1Formed, outsiderRevealPhase] = await Promise.all([
+      cupidFormedPromise,
+      lover1FormedPromise,
+      outsiderRevealPhasePromise,
+    ]);
+    assert.strictEqual(coupleLeakWatcher.leakedToOutsider, false, 'Người ngoài tuyệt đối KHÔNG được nhận sự kiện couple-formed!');
+    assert.strictEqual(outsiderRevealPhase.nightSubPhase, 'sleep');
+    assert.deepStrictEqual(outsiderRevealPhase.couple, [], 'Người ngoài chỉ được nhận couple: []');
+    assert(lover1Formed.couple.every((p) => Boolean(p.role)), 'Hai người trong Cặp Đôi được thấy vai trò nhau');
+    assert(cupidFormed.couple.every((p) => p.role === null), 'Cupid KHÔNG được thấy vai trò thật của Cặp Đôi');
+    passed.push('[E2E-07] Bảo mật Đêm 1 Cupid qua Socket thật: 0 rò rỉ sang người ngoài, Cupid ẩn role, Cặp đôi thấy role nhau');
+
     for (const item of passed) {
       console.log(`   ✔ ${item}`);
     }
